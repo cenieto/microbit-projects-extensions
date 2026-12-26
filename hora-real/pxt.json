@@ -1,0 +1,22 @@
+{
+    "name": "hora-real",
+    "version": "0.1.0",
+    "description": "La hora del ordenador en el simulador, como timestamp Unix en segundos.",
+    "dependencies": {
+        "core": "*"
+    },
+    "files": [
+        "README.md",
+        "hora-real.cpp",
+        "enums.d.ts",
+        "shims.d.ts",
+        "hora-real.ts"
+    ],
+    "testFiles": [
+        "test.ts"
+    ],
+    "supportedTargets": [
+        "microbit"
+    ],
+    "preferredEditor": "tsprj"
+}
