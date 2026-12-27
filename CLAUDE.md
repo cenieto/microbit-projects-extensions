@@ -17,7 +17,8 @@ Extensiones de MakeCode (micro:bit) para las instrucciones de [microbit-projects
 
 Sustituye a `hora-real` en las instrucciones. No pueden estar juntas: las dos definen `U::now` en C++.
 
-- **Wifi: lo hace ELECFREAKS.** `ESP8266_IoT` conecta y manda los comandos (`initWIFI`, `connectWifi`, `sendRequest`). No tiene ninguna función que dé la hora y configura el servicio NTP en UTC+8, así que el programa lo vuelve a configurar con zona 0 y nos pasa la respuesta de `AT+CIPSNTPTIME?`. Aquí solo se convierte en timestamp. No se repite aquí nada que ya haga su extensión, ni se pone como dependencia: la etapa final (módem) no la lleva.
+- **Wifi: ELECFREAKS conecta y esta extensión pregunta la hora.** `ESP8266_IoT` solo se usa para `initWIFI` y `connectWifi` (y para enviar a ThingSpeak); el niño pone un único bloque, `setClockFromWifi`. No es una dependencia: la etapa final (módem) no la lleva. Al arrancar, ELECFREAKS deja el servicio NTP en UTC+8, por eso se vuelve a poner la zona 0 en cada consulta.
+- **Las dos leen el mismo puerto serie.** ELECFREAKS lo lee en su `serial.onDataReceived`. Para que no se quede con la respuesta, `sendCommandToSharedSerialPort` espera con `control.waitMicros`, nunca con `basic.pause`: sin pausas no se ejecuta ninguna otra tarea. Como máximo, medio segundo.
 - **Módem: lo hace esta extensión**, con `AT+CNTP` del SIM7000 y zona 0, sin ninguna otra.
 - `serial.onDataReceived` solo admite una función por programa: se registra solo en el modo USB, para no romper el wifi ni el módem.
 - Por USB, la hora llega en líneas `hora:1798101720` que escribe `SerialPortReader` de `microbit-projects-tools` (desde la 0.1.3) al abrir el puerto y cada 10 segundos. El prefijo está en los dos sitios.
