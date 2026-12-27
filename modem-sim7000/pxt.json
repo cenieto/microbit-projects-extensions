@@ -1,0 +1,22 @@
+{
+    "name": "modem-sim7000",
+    "version": "0.3.0",
+    "description": "Manda medidas a ThingSpeak por la red de móviles, con un módem SIM7000.",
+    "dependencies": {
+        "core": "*"
+    },
+    "files": [
+        "README.md",
+        "modem-sim7000.cpp",
+        "enums.d.ts",
+        "shims.d.ts",
+        "modem-sim7000.ts"
+    ],
+    "testFiles": [
+        "test.ts"
+    ],
+    "supportedTargets": [
+        "microbit"
+    ],
+    "preferredEditor": "tsprj"
+}
