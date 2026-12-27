@@ -19,6 +19,7 @@ Sustituye a `hora-real` en las instrucciones. No pueden estar juntas: las dos de
 
 - **No depende de ninguna extensión de wifi**: en la etapa final (módem) no la hay. Escribe los comandos AT en el puerto serie (`AT+CIPSNTPTIME?` en el ESP8266, `AT+CNTP` en el SIM7000), siempre con zona horaria 0, y la respuesta ya es UTC.
 - La extensión `ESP8266_IoT` de ELECFREAKS lee el puerto serie por su cuenta y se quedaría con las respuestas. Por eso existe `useAtCommandsFrom(ESP8266_IoT.sendRequest)`, sin bloque.
+- `connectWifi` conecta el ESP8266 sin la extensión de ELECFREAKS. Es una cosa o la otra: `ESP8266_IoT.initWIFI` reinicia el módulo.
 - `serial.onDataReceived` solo admite una función por programa: se registra solo en el modo USB, para no romper el wifi ni el módem.
 - Por USB, la hora llega en líneas `hora:1798101720` que escribe `SerialPortReader` de `microbit-projects-tools` (desde la 0.1.3) al abrir el puerto y cada 10 segundos. El prefijo está en los dos sitios.
 - Las funciones `__parse...` son públicas solo para poder probarlas (`test.ts`).

@@ -16,13 +16,17 @@ namespace internetTime {
     const USB_MESSAGE_PREFIX = "hora:"
     const WIFI_ANSWER_PREFIX = "+CIPSNTPTIME:"
     const MODEM_ANSWER_PREFIX = "+CNTP:"
+    const WIFI_CONNECTED_ANSWER = "WIFI GOT IP"
     const ERROR_ANSWER = "ERROR"
+    const FAIL_ANSWER = "FAIL"
     const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     // Before it gets the time, the wifi module answers with a date of 1970.
     const FIRST_YEAR_THAT_CAN_BE_RIGHT = 2025
     const SECONDS_PER_DAY = 86400
 
+    const WIFI_CONNECTION_ATTEMPTS = 3
+    const WAIT_FOR_THE_WIFI_CONNECTION_IN_MILLISECONDS = 20000
     const WIFI_ATTEMPTS = 10
     const PAUSE_BETWEEN_CHECKS_IN_MILLISECONDS = 20
     const PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS = 1000
@@ -88,6 +92,36 @@ namespace internetTime {
     }
 
     /**
+     * Conecta al wifi la placa que lleva la micro:bit (ESP8266, como la IoT:bit). Va en "al iniciar".
+     * La micro:bit sola no tiene wifi. Si no lo consigue, enseña una ✖.
+     * @param networkName el nombre de la red wifi, igual que sale en el móvil
+     * @param networkPassword la clave de la red wifi
+     * @param transmitPin el pin por el que la micro:bit le habla a la placa
+     * @param receivePin el pin por el que la micro:bit escucha a la placa
+     */
+    //% blockId=internet_time_connect_wifi
+    //% block="conectar al wifi|red %networkName|clave %networkPassword||TX %transmitPin|RX %receivePin"
+    //% networkName.defl="NOMBRE_WIFI"
+    //% networkPassword.defl="CLAVE_WIFI"
+    //% transmitPin.defl=SerialPin.P8
+    //% receivePin.defl=SerialPin.P12
+    //% expandableArgumentMode="toggle"
+    //% inlineInputMode=external
+    //% weight=87
+    export function connectWifi(networkName: string, networkPassword: string, transmitPin: SerialPin = SerialPin.P8, receivePin: SerialPin = SerialPin.P12): void {
+        const isSimulator = isRunningInSimulator()
+        if (!isSimulator) {
+            serial.redirect(transmitPin, receivePin, BaudRate.BaudRate115200)
+            serial.setRxBufferSize(SERIAL_BUFFER_SIZE_IN_BYTES)
+            showWaitingClockIfNeeded()
+            const isConnected = tryToConnectWifi(networkName, networkPassword)
+            if (!isConnected) {
+                showIconAndClear(IconNames.No)
+            }
+        }
+    }
+
+    /**
      * Pone en hora la micro:bit con un servicio de internet, por wifi.
      * Antes hay que conectar el wifi. Si no lo consigue, enseña una ✖ y sigue con la hora que tenía.
      */
@@ -144,6 +178,23 @@ namespace internetTime {
         })
     }
 
+    function tryToConnectWifi(networkName: string, networkPassword: string): boolean {
+        // Without the echo, the module does not repeat the name and the password in its answers.
+        sendAtCommandThroughSerialPort("ATE0", "OK", SHORT_WAIT_IN_MILLISECONDS)
+        sendAtCommandThroughSerialPort("AT+CWMODE=1", "OK", SHORT_WAIT_IN_MILLISECONDS)
+        const command = `AT+CWJAP="${__escapeAtText(networkName)}","${__escapeAtText(networkPassword)}"`
+        let isConnected = false
+        let attemptsLeft = WIFI_CONNECTION_ATTEMPTS
+        let shouldTryAgain = true
+        while (shouldTryAgain) {
+            const answer = sendAtCommandThroughSerialPort(command, WIFI_CONNECTED_ANSWER, WAIT_FOR_THE_WIFI_CONNECTION_IN_MILLISECONDS)
+            isConnected = answer.length > 0
+            attemptsLeft += -1
+            shouldTryAgain = !isConnected && attemptsLeft > 0
+        }
+        return isConnected
+    }
+
     function askWifiForTheTime(): number {
         // Time zone 0: the answer is in UTC.
         sendAtCommand(`AT+CIPSNTPCFG=1,0,"${TIME_SERVER}"`, "OK", SHORT_WAIT_IN_MILLISECONDS)
@@ -190,6 +241,7 @@ namespace internetTime {
                 return line
             }
             const hasError = findCompleteLine(receivedText, ERROR_ANSWER).length > 0
+                || findCompleteLine(receivedText, FAIL_ANSWER).length > 0
             const isTooLate = input.runningTime() - startInMilliseconds > longestWaitInMilliseconds
             shouldKeepReading = !hasError && !isTooLate
         }
@@ -210,6 +262,17 @@ namespace internetTime {
 
     // ---------------------------------------------------------------- understanding the answers
     // These functions are public only so that they can be tested: the simulator has no serial input.
+
+    /** In an AT command, a backslash goes before the quotes, the commas and the backslashes of a text. */
+    export function __escapeAtText(text: string): string {
+        let escapedText = ""
+        for (let position = 0; position < text.length; position++) {
+            const character = text.charAt(position)
+            const isSpecialCharacter = character == "\"" || character == "," || character == "\\"
+            escapedText = escapedText + (isSpecialCharacter ? "\\" + character : character)
+        }
+        return escapedText
+    }
 
     /** "hora:1798101720" -> 1798101720; 0 if it is another line. */
     export function __parseUsbMessage(line: string): number {

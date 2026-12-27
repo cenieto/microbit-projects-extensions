@@ -40,7 +40,18 @@ Sin ese programa se queda esperando. Si no lo puedes usar, pon la micro:bit en h
 
 ## Por wifi
 
-Primero hay que conectar el wifi. Si lo haces con la extensión de ELECFREAKS (`ESP8266_IoT`), añade en JavaScript la línea `useAtCommandsFrom`: las dos leen el mismo puerto serie, y así no se quitan las respuestas.
+La micro:bit sola no tiene wifi: tiene que ir en una placa con ESP8266, como la **IoT:bit**. En **al iniciar** van dos bloques:
+
+```blocks
+internetTime.connectWifi("NOMBRE_WIFI", "CLAVE_WIFI")
+internetTime.setClockFromWifi()
+```
+
+- **Red** y **clave**: iguales que en el móvil, con las mismas mayúsculas. Tiene que ser una red de **2,4 GHz**: el ESP8266 no ve las de 5 GHz.
+- **Pines**: con la IoT:bit no hay que tocarlos (TX P8 y RX P12). Con otra placa, pulsa el **+** del bloque.
+- La clave se queda escrita en el programa: no lo compartas ni hagas capturas con ella puesta.
+
+Si ya conectas el wifi con la extensión de ELECFREAKS (`ESP8266_IoT`), no uses **conectar al wifi**. Añade en JavaScript la línea `useAtCommandsFrom`: las dos extensiones leen el mismo puerto serie, y así no se quitan las respuestas.
 
 ```typescript
 ESP8266_IoT.initWIFI(SerialPin.P8, SerialPin.P12, BaudRate.BaudRate115200)
