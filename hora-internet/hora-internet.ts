@@ -4,11 +4,12 @@
  *
  * - Simulator: the clock of the computer.
  * - USB cable: the program estacion-thingspeak, which writes lines like "hora:1798101720".
- * - Wifi: an internet time service (NTP), with the AT commands of the ESP8266.
+ * - Wifi: an internet time service (NTP). The extension ESP8266_IoT of ELECFREAKS connects the
+ *   wifi and asks; this one only understands the answer.
  * - Modem: an internet time service (NTP), with the AT commands of the SIM7000.
  *
  * The micro:bit keeps counting from the last answer, and forgets it when it is switched off.
- * No other extension is needed: the AT commands are written to the serial port.
+ * With the modem no other extension is needed: the AT commands are written to the serial port.
  */
 //% color=#2E7DB2 icon="\uf017" block="Hora de internet"
 namespace internetTime {
@@ -23,9 +24,7 @@ namespace internetTime {
     const FIRST_YEAR_THAT_CAN_BE_RIGHT = 2025
     const SECONDS_PER_DAY = 86400
 
-    const WIFI_ATTEMPTS = 10
     const PAUSE_BETWEEN_CHECKS_IN_MILLISECONDS = 20
-    const PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS = 1000
     const SHORT_WAIT_IN_MILLISECONDS = 2000
     const WAIT_FOR_THE_MODEM_NETWORK_IN_MILLISECONDS = 85000
     const WAIT_FOR_THE_MODEM_TIME_IN_MILLISECONDS = 65000
@@ -35,7 +34,6 @@ namespace internetTime {
 
     let receivedTimestampInSeconds = 0
     let runningTimeOfTheAnswerInMilliseconds = 0
-    let sendAtCommand: (command: string, answerPrefix: string, longestWaitInMilliseconds: number) => string = sendAtCommandThroughSerialPort
 
     /**
      * Milliseconds since 1970-01-01, in UTC. In the simulator, U::now is a function that
@@ -88,19 +86,24 @@ namespace internetTime {
     }
 
     /**
-     * Pone en hora la micro:bit con un servicio de internet, por wifi.
-     * Antes hay que conectar el wifi. Si no lo consigue, enseña una ✖ y sigue con la hora que tenía.
+     * Pone en hora la micro:bit con la respuesta del wifi a la pregunta AT+CIPSNTPTIME?
+     * La pregunta la hace la extensión de ELECFREAKS, con la zona horaria 0 (UTC).
+     * Si la respuesta todavía no trae la hora, dibuja un reloj: hay que volver a preguntar.
+     * @param answer la línea que devuelve ESP8266_IoT.sendRequest
      */
-    //% blockId=internet_time_set_clock_from_wifi
-    //% block="poner en hora por wifi"
+    //% blockId=internet_time_set_clock_from_wifi_answer
+    //% block="poner en hora con la respuesta del wifi %answer"
     //% weight=85
-    export function setClockFromWifi(): void {
+    export function setClockFromWifiAnswer(answer: string): void {
         const isSimulator = isRunningInSimulator()
         if (!isSimulator) {
             const wasClockSet = isClockSet()
+            keepTimestampIfValid(__parseWifiAnswer(answer))
             showWaitingClockIfNeeded()
-            const timestampInSeconds = askWifiForTheTime()
-            finishSettingClock(timestampInSeconds, wasClockSet)
+            const isJustSet = isClockSet() && !wasClockSet
+            if (isJustSet) {
+                showIconAndClear(IconNames.Yes)
+            }
         }
     }
 
@@ -124,40 +127,13 @@ namespace internetTime {
         }
     }
 
-    /**
-     * Sends the AT commands with the function of another extension instead of writing them
-     * directly. It is needed when that extension already reads the serial port, because
-     * two readers would take pieces of the answer from each other. With the one of ELECFREAKS:
-     * internetTime.useAtCommandsFrom(ESP8266_IoT.sendRequest)
-     * @param sender sends a command and returns the line of the answer that has the prefix
-     */
-    export function useAtCommandsFrom(sender: (command: string, answerPrefix: string, longestWaitInMilliseconds: number) => string): void {
-        sendAtCommand = sender
-    }
-
-    // ---------------------------------------------------------------- the three connections
+    // ---------------------------------------------------------------- the computer and the modem
 
     function listenToTheComputer(): void {
         serial.onDataReceived(serial.delimiters(Delimiters.NewLine), function () {
             const line = serial.readUntil(serial.delimiters(Delimiters.NewLine))
             keepTimestampIfValid(__parseUsbMessage(line))
         })
-    }
-
-    function askWifiForTheTime(): number {
-        // Time zone 0: the answer is in UTC.
-        sendAtCommand(`AT+CIPSNTPCFG=1,0,"${TIME_SERVER}"`, "OK", SHORT_WAIT_IN_MILLISECONDS)
-        let timestampInSeconds = 0
-        let attemptsLeft = WIFI_ATTEMPTS
-        let shouldAskAgain = true
-        while (shouldAskAgain) {
-            basic.pause(PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS)
-            const answer = sendAtCommand("AT+CIPSNTPTIME?", WIFI_ANSWER_PREFIX, SHORT_WAIT_IN_MILLISECONDS)
-            timestampInSeconds = __parseWifiAnswer(answer)
-            attemptsLeft += -1
-            shouldAskAgain = timestampInSeconds == 0 && attemptsLeft > 0
-        }
-        return timestampInSeconds
     }
 
     function askModemForTheTime(accessPointName: string): number {
@@ -175,7 +151,7 @@ namespace internetTime {
      * Writes an AT command and waits for the line of the answer that has a prefix.
      * Returns "" if the answer is an error or does not arrive.
      */
-    function sendAtCommandThroughSerialPort(command: string, answerPrefix: string, longestWaitInMilliseconds: number): string {
+    function sendAtCommand(command: string, answerPrefix: string, longestWaitInMilliseconds: number): string {
         serial.readString()
         serial.writeString(command + "\r\n")
         const startInMilliseconds = input.runningTime()
@@ -249,7 +225,7 @@ namespace internetTime {
     }
 
     function findTextAfter(answer: string, prefix: string): string {
-        // The extension of ELECFREAKS returns null when there is no answer.
+        // ESP8266_IoT.sendRequest returns null when there is no answer.
         const safeAnswer = answer || ""
         const prefixPosition = safeAnswer.indexOf(prefix)
         const hasPrefix = prefixPosition >= 0

@@ -6,12 +6,12 @@ La hora real en UTC, en segundos desde el 1 de enero de 1970 (timestamp Unix). S
 |---|---|---|
 | En el **simulador** de MakeCode | Al reloj del ordenador | Ninguno |
 | Conectada por **cable USB** | Al ordenador, con el programa `estacion-thingspeak` | **poner en hora por el cable USB** |
-| Conectada al **wifi** (ESP8266, como la IoT:bit) | A un servicio de hora de internet (NTP) | **poner en hora por wifi** |
+| Conectada al **wifi** (ESP8266, como la IoT:bit) | A un servicio de hora de internet (NTP) | **poner en hora con la respuesta del wifi** |
 | Conectada al **módem** (SIM7000) | A un servicio de hora de internet (NTP), con comandos AT | **poner en hora por el módem** |
 
 Después, **hora real** da la hora y **está en hora** dice si ya la sabe. La micro:bit la olvida al apagarse.
 
-No necesita ninguna otra extensión: escribe los comandos AT en el puerto serie.
+Por wifi necesita la extensión `ESP8266_IoT` de ELECFREAKS, que se conecta y pregunta. Por cable USB y por el módem no necesita ninguna.
 
 ## Cómo se añade
 
@@ -40,14 +40,22 @@ Sin ese programa se queda esperando. Si no lo puedes usar, pon la micro:bit en h
 
 ## Por wifi
 
-Primero hay que conectar el wifi. Si lo haces con la extensión de ELECFREAKS (`ESP8266_IoT`), añade en JavaScript la línea `useAtCommandsFrom`: las dos leen el mismo puerto serie, y así no se quitan las respuestas.
+La extensión de ELECFREAKS ([`ESP8266_IoT`](https://github.com/elecfreaks/pxt-esp8266iot)) conecta el wifi y activa el servicio de hora, pero no tiene ningún bloque que dé la hora, y la deja en horario de China (UTC+8). Por eso se hace en JavaScript, con su función `sendRequest`:
 
 ```typescript
 ESP8266_IoT.initWIFI(SerialPin.P8, SerialPin.P12, BaudRate.BaudRate115200)
 ESP8266_IoT.connectWifi("NOMBRE_WIFI", "CLAVE_WIFI")
-internetTime.useAtCommandsFrom(ESP8266_IoT.sendRequest)
-internetTime.setClockFromWifi()
+// El primer 0 después del 1 es la zona horaria: UTC
+ESP8266_IoT.sendRequest("AT+CIPSNTPCFG=1,0,\"pool.ntp.org\",\"time.google.com\"", "OK", 3000)
+
+basic.forever(function () {
+    let timeAnswer: string = ESP8266_IoT.sendRequest("AT+CIPSNTPTIME?", "+CIPSNTPTIME:", 3000)
+    internetTime.setClockFromWifiAnswer(timeAnswer)
+    basic.pause(2000)
+})
 ```
+
+La hora tarda unos segundos en llegar. Mientras tanto, la micro:bit dibuja un reloj; cuando llega, enseña un ✔.
 
 ## Por el módem
 
@@ -58,7 +66,7 @@ serial.redirect(SerialPin.P15, SerialPin.P14, BaudRate.BaudRate115200)
 internetTime.setClockFromModem("APN_DE_LA_SIM")
 ```
 
-Por wifi y por el módem, si no consigue la hora enseña una ✖ y sigue con la que tenía. Llama al bloque antes de cada envío: así vuelve a intentarlo y corrige lo que se haya adelantado o atrasado.
+Si no consigue la hora enseña una ✖ y sigue con la que tenía. Llama al bloque antes de cada envío: así vuelve a intentarlo y corrige lo que se haya adelantado o atrasado.
 
 ```package
 hora-internet=github:cenieto/microbit-projects-extensions/hora-internet
