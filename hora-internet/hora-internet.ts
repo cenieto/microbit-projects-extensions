@@ -4,11 +4,12 @@
  *
  * - Simulator: the clock of the computer.
  * - USB cable: the program estacion-thingspeak, which writes lines like "hora:1798101720".
- * - Wifi: an internet time service (NTP), with the AT commands of the ESP8266.
+ * - Wifi: an internet time service (NTP), with the AT commands of the ESP8266. Another
+ *   extension connects the wifi before, for example ESP8266_IoT of ELECFREAKS.
  * - Modem: an internet time service (NTP), with the AT commands of the SIM7000.
  *
  * The micro:bit keeps counting from the last answer, and forgets it when it is switched off.
- * No other extension is needed: the AT commands are written to the serial port.
+ * With the modem no other extension is needed.
  */
 //% color=#2E7DB2 icon="\uf017" block="Hora de internet"
 namespace internetTime {
@@ -24,8 +25,11 @@ namespace internetTime {
     const SECONDS_PER_DAY = 86400
 
     const WIFI_ATTEMPTS = 10
-    const PAUSE_BETWEEN_CHECKS_IN_MILLISECONDS = 20
     const PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS = 1000
+    // Nothing else runs in the micro:bit during this wait. The wifi module answers much sooner.
+    const LONGEST_WAIT_WITHOUT_PAUSES_IN_MILLISECONDS = 500
+    const WAIT_BETWEEN_READINGS_IN_MICROSECONDS = 1000
+    const PAUSE_BETWEEN_CHECKS_IN_MILLISECONDS = 20
     const SHORT_WAIT_IN_MILLISECONDS = 2000
     const WAIT_FOR_THE_MODEM_NETWORK_IN_MILLISECONDS = 85000
     const WAIT_FOR_THE_MODEM_TIME_IN_MILLISECONDS = 65000
@@ -35,7 +39,6 @@ namespace internetTime {
 
     let receivedTimestampInSeconds = 0
     let runningTimeOfTheAnswerInMilliseconds = 0
-    let sendAtCommand: (command: string, answerPrefix: string, longestWaitInMilliseconds: number) => string = sendAtCommandThroughSerialPort
 
     /**
      * Milliseconds since 1970-01-01, in UTC. In the simulator, U::now is a function that
@@ -124,17 +127,6 @@ namespace internetTime {
         }
     }
 
-    /**
-     * Sends the AT commands with the function of another extension instead of writing them
-     * directly. It is needed when that extension already reads the serial port, because
-     * two readers would take pieces of the answer from each other. With the one of ELECFREAKS:
-     * internetTime.useAtCommandsFrom(ESP8266_IoT.sendRequest)
-     * @param sender sends a command and returns the line of the answer that has the prefix
-     */
-    export function useAtCommandsFrom(sender: (command: string, answerPrefix: string, longestWaitInMilliseconds: number) => string): void {
-        sendAtCommand = sender
-    }
-
     // ---------------------------------------------------------------- the three connections
 
     function listenToTheComputer(): void {
@@ -145,19 +137,44 @@ namespace internetTime {
     }
 
     function askWifiForTheTime(): number {
-        // Time zone 0: the answer is in UTC.
-        sendAtCommand(`AT+CIPSNTPCFG=1,0,"${TIME_SERVER}"`, "OK", SHORT_WAIT_IN_MILLISECONDS)
+        // Time zone 0: the answer is in UTC. It is sent every time because the extension of
+        // ELECFREAKS sets the time zone of China whenever it starts the wifi module.
+        sendCommandToSharedSerialPort(`AT+CIPSNTPCFG=1,0,"${TIME_SERVER}"`)
         let timestampInSeconds = 0
         let attemptsLeft = WIFI_ATTEMPTS
         let shouldAskAgain = true
         while (shouldAskAgain) {
             basic.pause(PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS)
-            const answer = sendAtCommand("AT+CIPSNTPTIME?", WIFI_ANSWER_PREFIX, SHORT_WAIT_IN_MILLISECONDS)
-            timestampInSeconds = __parseWifiAnswer(answer)
+            const answer = sendCommandToSharedSerialPort("AT+CIPSNTPTIME?")
+            timestampInSeconds = __parseWifiAnswer(findCompleteLine(answer, WIFI_ANSWER_PREFIX))
             attemptsLeft += -1
             shouldAskAgain = timestampInSeconds == 0 && attemptsLeft > 0
         }
         return timestampInSeconds
+    }
+
+    /**
+     * Writes an AT command and returns the whole answer, up to the final OK or ERROR.
+     *
+     * The extension that connects the wifi also reads the serial port, when a line arrives.
+     * The micro:bit only changes to another task when the current one pauses, so this function
+     * waits without basic.pause: that way the other extension cannot take the answer. The final
+     * OK is read too, so that the other extension does not take it for the answer to its next command.
+     */
+    function sendCommandToSharedSerialPort(command: string): string {
+        serial.readString()
+        serial.writeString(command + "\r\n")
+        const startInMilliseconds = input.runningTime()
+        let receivedText = ""
+        let shouldKeepReading = true
+        while (shouldKeepReading) {
+            control.waitMicros(WAIT_BETWEEN_READINGS_IN_MICROSECONDS)
+            receivedText = receivedText + serial.readString()
+            const isAnswerComplete = findCompleteLine(receivedText, "OK").length > 0 || findCompleteLine(receivedText, ERROR_ANSWER).length > 0
+            const isTooLate = input.runningTime() - startInMilliseconds > LONGEST_WAIT_WITHOUT_PAUSES_IN_MILLISECONDS
+            shouldKeepReading = !isAnswerComplete && !isTooLate
+        }
+        return receivedText
     }
 
     function askModemForTheTime(accessPointName: string): number {
@@ -175,7 +192,7 @@ namespace internetTime {
      * Writes an AT command and waits for the line of the answer that has a prefix.
      * Returns "" if the answer is an error or does not arrive.
      */
-    function sendAtCommandThroughSerialPort(command: string, answerPrefix: string, longestWaitInMilliseconds: number): string {
+    function sendAtCommand(command: string, answerPrefix: string, longestWaitInMilliseconds: number): string {
         serial.readString()
         serial.writeString(command + "\r\n")
         const startInMilliseconds = input.runningTime()
@@ -249,12 +266,10 @@ namespace internetTime {
     }
 
     function findTextAfter(answer: string, prefix: string): string {
-        // The extension of ELECFREAKS returns null when there is no answer.
-        const safeAnswer = answer || ""
-        const prefixPosition = safeAnswer.indexOf(prefix)
+        const prefixPosition = answer.indexOf(prefix)
         const hasPrefix = prefixPosition >= 0
         if (hasPrefix) {
-            return safeAnswer.substr(prefixPosition + prefix.length)
+            return answer.substr(prefixPosition + prefix.length)
         }
         return ""
     }

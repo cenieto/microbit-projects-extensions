@@ -6,12 +6,12 @@ La hora real en UTC, en segundos desde el 1 de enero de 1970 (timestamp Unix). S
 |---|---|---|
 | En el **simulador** de MakeCode | Al reloj del ordenador | Ninguno |
 | Conectada por **cable USB** | Al ordenador, con el programa `estacion-thingspeak` | **poner en hora por el cable USB** |
-| Conectada al **wifi** (ESP8266, como la IoT:bit) | A un servicio de hora de internet (NTP) | **poner en hora por wifi** |
+| Conectada al **wifi** (ESP8266, como la IoT:bit) | A un servicio de hora de internet (NTP), con comandos AT | **poner en hora por wifi** |
 | Conectada al **módem** (SIM7000) | A un servicio de hora de internet (NTP), con comandos AT | **poner en hora por el módem** |
 
 Después, **hora real** da la hora y **está en hora** dice si ya la sabe. La micro:bit la olvida al apagarse.
 
-No necesita ninguna otra extensión: escribe los comandos AT en el puerto serie.
+Por wifi, antes hay que conectarse con la extensión `ESP8266_IoT` de ELECFREAKS. Por cable USB y por el módem no hace falta ninguna otra.
 
 ## Cómo se añade
 
@@ -40,14 +40,15 @@ Sin ese programa se queda esperando. Si no lo puedes usar, pon la micro:bit en h
 
 ## Por wifi
 
-Primero hay que conectar el wifi. Si lo haces con la extensión de ELECFREAKS (`ESP8266_IoT`), añade en JavaScript la línea `useAtCommandsFrom`: las dos leen el mismo puerto serie, y así no se quitan las respuestas.
+La extensión de ELECFREAKS ([`ESP8266_IoT`](https://github.com/elecfreaks/pxt-esp8266iot)) conecta el wifi. Después, **poner en hora por wifi** pregunta la hora:
 
 ```typescript
 ESP8266_IoT.initWIFI(SerialPin.P8, SerialPin.P12, BaudRate.BaudRate115200)
 ESP8266_IoT.connectWifi("NOMBRE_WIFI", "CLAVE_WIFI")
-internetTime.useAtCommandsFrom(ESP8266_IoT.sendRequest)
 internetTime.setClockFromWifi()
 ```
+
+La micro:bit dibuja un reloj mientras espera y un ✔ cuando le llega. Lo intenta 10 veces, una por segundo.
 
 ## Por el módem
 
