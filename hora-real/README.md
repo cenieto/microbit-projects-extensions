@@ -1,5 +1,7 @@
 # hora-real
 
+> Para programas nuevos usa [`hora-internet`](../hora-internet/README.md), que también funciona en la micro:bit de verdad. No pongas las dos en el mismo proyecto.
+
 Un solo bloque, **hora real**: la hora del ordenador, en segundos desde el 1 de enero de 1970 (timestamp Unix, UTC). No hay que poner nada en hora.
 
 > Solo funciona en el **simulador** de MakeCode. La micro:bit de verdad no tiene reloj: ahí el bloque vale `0`.
