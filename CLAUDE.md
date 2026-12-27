@@ -24,3 +24,13 @@ Sustituye a `hora-real` en las instrucciones. No pueden estar juntas: las dos de
 - Por USB, la hora llega en líneas `hora:1798101720` que escribe `SerialPortReader` de `microbit-projects-tools` (desde la 0.1.3) al abrir el puerto y cada 10 segundos. El prefijo está en los dos sitios.
 - Las funciones `__parse...` son públicas solo para poder probarlas (`test.ts`).
 - No está probada en una micro:bit, una IoT:bit ni un módem de verdad.
+
+## `modem-sim7000`
+
+Bloques para mandar medidas a ThingSpeak con el módem SIM7000 (etapas 4 y 5). Se usa junto con `hora-internet`, sin depender de ella: las dos escriben en el mismo puerto serie, una detrás de otra.
+
+- **Conexión**: `AT+SAPBR` (la misma que abre `hora-internet`, por eso primero se pregunta si ya está abierta). **Envío**: `AT+HTTPINIT`, `HTTPPARA`, `HTTPACTION=0`, `HTTPREAD`. Sin la cabecera `CONTENT`, ThingSpeak puede contestar 406. Un envío es correcto si el estado es 200 y ThingSpeak devuelve un número de entrada mayor que 0.
+- No registra `serial.onDataReceived`. Quita el eco (`ATE0`) y agranda el buffer a 250 bytes, porque la dirección con las medidas pasa de 128.
+- **Simulador**: `isRealMicrobit()` tiene un `shim` a C++ (da `true` en la placa) y un cuerpo en TypeScript (da `false` en el simulador, que no tiene C++).
+- Los bloques se esperan unos a otros (`waitForMyTurn`): se pueden usar en un botón y en "para siempre" a la vez. `hora-internet` no participa en ese turno.
+- No está probada con un módem de verdad.
