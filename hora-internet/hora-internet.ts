@@ -17,12 +17,19 @@ namespace internetTime {
     const USB_MESSAGE_PREFIX = "hora:"
     const WIFI_ANSWER_PREFIX = "+CIPSNTPTIME:"
     const MODEM_ANSWER_PREFIX = "+CNTP:"
+    const MODEM_CLOCK_PREFIX = "+CCLK:"
+    // Some SIM cards or networks do not let the modem reach one of them.
+    const MODEM_TIME_SERVERS = [TIME_SERVER, "time.google.com"]
+    const MODEM_TIME_IS_CORRECT = 1
     const ERROR_ANSWER = "ERROR"
     const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     // Before it gets the time, the wifi module answers with a date of 1970.
     const FIRST_YEAR_THAT_CAN_BE_RIGHT = 2025
+    // A modem that does not know the time answers with the year 80 (1980).
+    const LAST_YEAR_THAT_CAN_BE_RIGHT = 2069
     const SECONDS_PER_DAY = 86400
+    const SECONDS_PER_QUARTER_OF_AN_HOUR = 900
 
     const WIFI_ATTEMPTS = 10
     const PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS = 1000
@@ -39,6 +46,7 @@ namespace internetTime {
 
     let receivedTimestampInSeconds = 0
     let runningTimeOfTheAnswerInMilliseconds = 0
+    let lastModemTimeCode = 0
 
     /**
      * Milliseconds since 1970-01-01, in UTC. In the simulator, U::now is a function that
@@ -110,7 +118,7 @@ namespace internetTime {
     /**
      * Pone en hora la micro:bit con un servicio de internet, por el módem SIM7000.
      * Antes hay que encender el módem y redirigir el puerto serie a sus pines.
-     * Si no lo consigue, enseña una ✖ y sigue con la hora que tenía.
+     * Si no lo consigue, enseña una ✖ y un número que dice qué ha pasado, y sigue con la hora que tenía.
      * @param accessPointName el APN de la tarjeta SIM
      */
     //% blockId=internet_time_set_clock_from_modem
@@ -124,6 +132,7 @@ namespace internetTime {
             showWaitingClockIfNeeded()
             const timestampInSeconds = askModemForTheTime(accessPointName)
             finishSettingClock(timestampInSeconds, wasClockSet)
+            showModemTimeCodeIfNeeded()
         }
     }
 
@@ -182,10 +191,45 @@ namespace internetTime {
         sendAtCommand(`AT+SAPBR=3,1,"APN","${accessPointName}"`, "OK", SHORT_WAIT_IN_MILLISECONDS)
         // If the connection is already open, the modem answers ERROR, and it can be used.
         sendAtCommand("AT+SAPBR=1,1", "OK", WAIT_FOR_THE_MODEM_NETWORK_IN_MILLISECONDS)
-        // Time zone 0: the answer is in UTC. Connection 1, and the time goes in the answer.
-        sendAtCommand(`AT+CNTP="${TIME_SERVER}",0,1,1`, "OK", SHORT_WAIT_IN_MILLISECONDS)
+        sendAtCommand("AT+CNTPCID=1", "OK", SHORT_WAIT_IN_MILLISECONDS)
+        for (let serverIndex = 0; serverIndex < MODEM_TIME_SERVERS.length; serverIndex++) {
+            const timestampInSeconds = askTimeServerThroughModem(MODEM_TIME_SERVERS[serverIndex])
+            const hasTheTime = timestampInSeconds > 0
+            if (hasTheTime) {
+                return timestampInSeconds
+            }
+        }
+        return askModemForTheTimeOfTheNetwork()
+    }
+
+    /**
+     * Depending on its version, the modem gives the time in the answer ('+CNTP: 1,"2026/12/24,08:42:00"')
+     * or only says that its own clock is right now ("+CNTP: 1"), and then the clock is read.
+     */
+    function askTimeServerThroughModem(timeServer: string): number {
+        // Time zone 0: the clock of the modem is set in UTC.
+        sendAtCommand(`AT+CNTP="${timeServer}",0`, "OK", SHORT_WAIT_IN_MILLISECONDS)
         const answer = sendAtCommand("AT+CNTP", MODEM_ANSWER_PREFIX, WAIT_FOR_THE_MODEM_TIME_IN_MILLISECONDS)
-        return __parseModemAnswer(answer)
+        lastModemTimeCode = __parseModemTimeCode(answer)
+        const timestampInTheAnswer = __parseModemAnswer(answer)
+        const shouldReadTheClock = timestampInTheAnswer == 0 && lastModemTimeCode == MODEM_TIME_IS_CORRECT
+        if (shouldReadTheClock) {
+            // The clock is in UTC now, although the modem may write another time zone after it.
+            return __parseModemClock(readClockOfTheModem(), false)
+        }
+        return timestampInTheAnswer
+    }
+
+    /** The mobile network can also give the time, without any time service. Not every company does. */
+    function askModemForTheTimeOfTheNetwork(): number {
+        const timestampInSeconds = __parseModemClock(readClockOfTheModem(), true)
+        // Asks the modem to keep the time of the network the next time that it connects.
+        sendAtCommand("AT+CLTS=1", "OK", SHORT_WAIT_IN_MILLISECONDS)
+        return timestampInSeconds
+    }
+
+    function readClockOfTheModem(): string {
+        return sendAtCommand("AT+CCLK?", MODEM_CLOCK_PREFIX, SHORT_WAIT_IN_MILLISECONDS)
     }
 
     /**
@@ -265,6 +309,37 @@ namespace internetTime {
         return 0
     }
 
+    /** '+CNTP: 1' -> 1 (correct); '+CNTP: 61' -> 61 (network error); 0 if there is no answer. */
+    export function __parseModemTimeCode(answer: string): number {
+        return numberOrZero(findTextAfter(answer, MODEM_ANSWER_PREFIX).split(",")[0].trim())
+    }
+
+    /**
+     * '+CCLK: "26/12/24,09:42:00+04"' -> 1798101720 if the time zone counts (+04 are 4 quarters of
+     * an hour); 0 if the clock is not set.
+     */
+    export function __parseModemClock(answer: string, shouldApplyTimeZone: boolean): number {
+        const quotedPieces = findTextAfter(answer, MODEM_CLOCK_PREFIX).split("\"")
+        const hasTime = quotedPieces.length >= 3
+        if (hasTime) {
+            const clockText = quotedPieces[1]
+            const dateNumbers = clockText.substr(0, 8).split("/")
+            const hasDate = dateNumbers.length == 3
+            if (hasDate) {
+                const timestampInSeconds = buildTimestampOrZero(2000 + numberOrZero(dateNumbers[0]), numberOrZero(dateNumbers[1]), numberOrZero(dateNumbers[2]), clockText.substr(9, 8))
+                const shouldSubtractTimeZone = shouldApplyTimeZone && timestampInSeconds > 0
+                return shouldSubtractTimeZone ? timestampInSeconds - readTimeZoneInSeconds(clockText.substr(17)) : timestampInSeconds
+            }
+        }
+        return 0
+    }
+
+    /** "+04" -> 3600; "-20" -> -18000. */
+    function readTimeZoneInSeconds(timeZoneText: string): number {
+        const sign = timeZoneText.charAt(0) == "-" ? -1 : 1
+        return sign * numberOrZero(timeZoneText.substr(1, 2)) * SECONDS_PER_QUARTER_OF_AN_HOUR
+    }
+
     function findTextAfter(answer: string, prefix: string): string {
         const prefixPosition = answer.indexOf(prefix)
         const hasPrefix = prefixPosition >= 0
@@ -282,7 +357,7 @@ namespace internetTime {
 
     function buildTimestampOrZero(year: number, month: number, day: number, timeText: string): number {
         const timeNumbers = timeText.split(":")
-        const isValid = year >= FIRST_YEAR_THAT_CAN_BE_RIGHT && month >= 1 && month <= 12
+        const isValid = year >= FIRST_YEAR_THAT_CAN_BE_RIGHT && year <= LAST_YEAR_THAT_CAN_BE_RIGHT && month >= 1 && month <= 12
             && day >= 1 && day <= 31 && timeNumbers.length == 3
         if (isValid) {
             return countDaysSince1970(year, month, day) * SECONDS_PER_DAY
@@ -340,6 +415,16 @@ namespace internetTime {
         if (shouldShowIcon) {
             const icon = isClockSet() ? IconNames.Yes : IconNames.No
             showIconAndClear(icon)
+        }
+    }
+
+    /** After the ✖, the number says what to check: 0 is that the modem has not answered. */
+    function showModemTimeCodeIfNeeded(): void {
+        const shouldShowCode = !isClockSet()
+        if (shouldShowCode) {
+            basic.showString("" + lastModemTimeCode)
+            basic.pause(DURATION_OF_THE_ICON_IN_MILLISECONDS)
+            basic.clearScreen()
         }
     }
 

@@ -54,6 +54,16 @@ La micro:bit dibuja un reloj mientras espera y un ✔ cuando le llega. Lo intent
 
 Hace falta el APN de la tarjeta SIM. Puede tardar un par de minutos si hay poca señal.
 
+Pregunta a dos servicios de hora (`pool.ntp.org` y `time.google.com`) y, si ninguno contesta, usa la hora de la red de móviles, si la red la da. Si no lo consigue, después de la ✖ sale un número:
+
+| Número | Qué ha pasado | Qué mirar |
+|---|---|---|
+| **0** | El módem no ha contestado | Que esté encendido, y los cables RXD, TXD y GND |
+| **1** | La hora ha llegado, pero no se entiende | Escribe `AT+CCLK?` desde el ordenador y mira la respuesta |
+| **61** | No hay conexión a internet | La señal, el APN y la tarjeta SIM |
+| **62** | No encuentra el servicio de hora | El APN y la tarjeta SIM |
+| **63**, **64** o **65** | El servicio de hora no contesta | Espera e inténtalo otra vez. Algunas tarjetas SIM para aparatos no dejan preguntar la hora |
+
 ```typescript
 serial.redirect(SerialPin.P15, SerialPin.P14, BaudRate.BaudRate115200)
 internetTime.setClockFromModem("APN_DE_LA_SIM")

@@ -19,7 +19,7 @@ Sustituye a `hora-real` en las instrucciones. No pueden estar juntas: las dos de
 
 - **Wifi: ELECFREAKS conecta y esta extensión pregunta la hora.** `ESP8266_IoT` solo se usa para `initWIFI` y `connectWifi` (y para enviar a ThingSpeak); el niño pone un único bloque, `setClockFromWifi`. No es una dependencia: la etapa final (módem) no la lleva. Al arrancar, ELECFREAKS deja el servicio NTP en UTC+8, por eso se vuelve a poner la zona 0 en cada consulta.
 - **Las dos leen el mismo puerto serie.** ELECFREAKS lo lee en su `serial.onDataReceived`. Para que no se quede con la respuesta, `sendCommandToSharedSerialPort` espera con `control.waitMicros`, nunca con `basic.pause`: sin pausas no se ejecuta ninguna otra tarea. Como máximo, medio segundo.
-- **Módem: lo hace esta extensión**, con `AT+CNTP` del SIM7000 y zona 0, sin ninguna otra.
+- **Módem: lo hace esta extensión**, sin ninguna otra: `AT+CNTPCID=1`, `AT+CNTP` con zona 0 y, si la respuesta es solo `+CNTP: 1`, `AT+CCLK?`. Según la versión del módem, la hora viene en la respuesta de `CNTP` o hay que leerla con `CCLK`. Después de `CNTP`, el reloj del módem está en UTC y se ignora la zona que escribe `CCLK`; si la hora viene de la red (`CLTS`), la zona sí se resta. Si falla, enseña el código de `CNTP` (0 si no hay respuesta).
 - `serial.onDataReceived` solo admite una función por programa: se registra solo en el modo USB, para no romper el wifi ni el módem.
 - Por USB, la hora llega en líneas `hora:1798101720` que escribe `SerialPortReader` de `microbit-projects-tools` (desde la 0.1.3) al abrir el puerto y cada 10 segundos. El prefijo está en los dos sitios.
 - Las funciones `__parse...` son públicas solo para poder probarlas (`test.ts`).
