@@ -13,6 +13,8 @@ control.assert(internetTime.__parseModemClock("+CCLK: \"26/12/24,08:42:00+32\"\r
 control.assert(internetTime.__parseModemClock("+CCLK: \"26/12/24,09:42:00+04\"\r", true) == 1798101720, "network clock with time zone")
 control.assert(internetTime.__parseModemClock("+CCLK: \"26/12/24,03:42:00-20\"\r", true) == 1798101720, "network clock with negative time zone")
 control.assert(internetTime.__parseModemClock("+CCLK: \"80/01/06,00:00:12+00\"\r", true) == 0, "network clock not set")
+control.assert(internetTime.__isWifiModuleAnswer("AT+CWJAP?\r\nbusy p...\r\n"), "wifi module busy")
+control.assert(!internetTime.__isWifiModuleAnswer("AT+CWJAP?\r\n"), "only the echo is not an answer")
 internetTime.setClockFromComputer()
 basic.forever(function () {
     serial.writeLine("" + internetTime.getUnixTimestampInSeconds())

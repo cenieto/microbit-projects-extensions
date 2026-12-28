@@ -48,7 +48,13 @@ ESP8266_IoT.connectWifi("NOMBRE_WIFI", "CLAVE_WIFI")
 internetTime.setClockFromWifi()
 ```
 
-La micro:bit dibuja un reloj mientras espera y un ✔ cuando le llega. Lo intenta 10 veces, una por segundo.
+La micro:bit dibuja un reloj mientras espera y un ✔ cuando le llega. Espera al wifi unos 20 segundos y después pregunta la hora 15 veces, una por segundo. Si no lo consigue, después de la ✖ sale un número:
+
+| Número | Qué ha pasado | Qué mirar |
+|---|---|---|
+| **0** | El módulo wifi no contesta | Que la placa esté enchufada por **su** USB y con el interruptor en **ON**; RX en P8 y TX en P12 |
+| **1** | No hay wifi | El nombre y la clave, y que la red sea de 2,4 GHz |
+| **2** | Hay wifi, pero no llega la hora | Que el wifi tenga internet, y que el router deje preguntar la hora (NTP) |
 
 ## Por el módem
 

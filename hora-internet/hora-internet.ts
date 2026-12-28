@@ -16,6 +16,8 @@ namespace internetTime {
     const TIME_SERVER = "pool.ntp.org"
     const USB_MESSAGE_PREFIX = "hora:"
     const WIFI_ANSWER_PREFIX = "+CIPSNTPTIME:"
+    const WIFI_NETWORK_PREFIX = "+CWJAP:"
+    const WIFI_BUSY_ANSWER = "busy"
     const MODEM_ANSWER_PREFIX = "+CNTP:"
     const MODEM_CLOCK_PREFIX = "+CCLK:"
     // Some SIM cards or networks do not let the modem reach one of them.
@@ -31,7 +33,14 @@ namespace internetTime {
     const SECONDS_PER_DAY = 86400
     const SECONDS_PER_QUARTER_OF_AN_HOUR = 900
 
-    const WIFI_ATTEMPTS = 10
+    // What is shown after the cross, when the time does not arrive by wifi.
+    const WIFI_MODULE_DOES_NOT_ANSWER = 0
+    const WIFI_IS_NOT_CONNECTED = 1
+    const TIME_SERVICE_DOES_NOT_ANSWER = 2
+
+    const WIFI_ATTEMPTS = 15
+    // The extension of ELECFREAKS waits less than 4 seconds for the router, and many need more.
+    const WIFI_CONNECTION_ATTEMPTS = 20
     const PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS = 1000
     // Nothing else runs in the micro:bit during this wait. The wifi module answers much sooner.
     const LONGEST_WAIT_WITHOUT_PAUSES_IN_MILLISECONDS = 500
@@ -47,6 +56,7 @@ namespace internetTime {
     let receivedTimestampInSeconds = 0
     let runningTimeOfTheAnswerInMilliseconds = 0
     let lastModemTimeCode = 0
+    let lastWifiProblem = WIFI_MODULE_DOES_NOT_ANSWER
 
     /**
      * Milliseconds since 1970-01-01, in UTC. In the simulator, U::now is a function that
@@ -100,7 +110,8 @@ namespace internetTime {
 
     /**
      * Pone en hora la micro:bit con un servicio de internet, por wifi.
-     * Antes hay que conectar el wifi. Si no lo consigue, enseña una ✖ y sigue con la hora que tenía.
+     * Antes hay que conectar el wifi. Si no lo consigue, enseña una ✖ y un número: 0, el módulo wifi no contesta;
+     * 1, no hay wifi; 2, el servicio de hora no contesta. Después sigue con la hora que tenía.
      */
     //% blockId=internet_time_set_clock_from_wifi
     //% block="poner en hora por wifi"
@@ -112,6 +123,7 @@ namespace internetTime {
             showWaitingClockIfNeeded()
             const timestampInSeconds = askWifiForTheTime()
             finishSettingClock(timestampInSeconds, wasClockSet)
+            showProblemNumberIfNeeded(lastWifiProblem)
         }
     }
 
@@ -132,7 +144,7 @@ namespace internetTime {
             showWaitingClockIfNeeded()
             const timestampInSeconds = askModemForTheTime(accessPointName)
             finishSettingClock(timestampInSeconds, wasClockSet)
-            showModemTimeCodeIfNeeded()
+            showProblemNumberIfNeeded(lastModemTimeCode)
         }
     }
 
@@ -146,20 +158,60 @@ namespace internetTime {
     }
 
     function askWifiForTheTime(): number {
-        // Time zone 0: the answer is in UTC. It is sent every time because the extension of
-        // ELECFREAKS sets the time zone of China whenever it starts the wifi module.
-        sendCommandToSharedSerialPort(`AT+CIPSNTPCFG=1,0,"${TIME_SERVER}"`)
+        const isConnected = waitForTheWifi()
+        if (isConnected) {
+            lastWifiProblem = TIME_SERVICE_DOES_NOT_ANSWER
+            return askTimeServiceThroughWifi()
+        }
+        return 0
+    }
+
+    /** Waits for the router. Returns whether the wifi is connected, and keeps the problem if it is not. */
+    function waitForTheWifi(): boolean {
+        lastWifiProblem = WIFI_MODULE_DOES_NOT_ANSWER
+        for (let attempt = 0; attempt < WIFI_CONNECTION_ATTEMPTS; attempt++) {
+            const answer = sendCommandToSharedSerialPort("AT+CWJAP?")
+            const isConnected = findCompleteLine(answer, WIFI_NETWORK_PREFIX).length > 0
+            if (isConnected) {
+                return true
+            }
+            const isModuleAnswering = __isWifiModuleAnswer(answer)
+            if (isModuleAnswering) {
+                lastWifiProblem = WIFI_IS_NOT_CONNECTED
+            }
+            basic.pause(PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS)
+        }
+        return false
+    }
+
+    function askTimeServiceThroughWifi(): number {
+        let isServiceChosen = false
         let timestampInSeconds = 0
         let attemptsLeft = WIFI_ATTEMPTS
         let shouldAskAgain = true
         while (shouldAskAgain) {
+            const shouldChooseService = !isServiceChosen
+            if (shouldChooseService) {
+                isServiceChosen = chooseTimeServiceOfTheWifi()
+            }
             basic.pause(PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS)
             const answer = sendCommandToSharedSerialPort("AT+CIPSNTPTIME?")
-            timestampInSeconds = __parseWifiAnswer(findCompleteLine(answer, WIFI_ANSWER_PREFIX))
+            // Before the service is chosen, the time would be the one of China.
+            timestampInSeconds = isServiceChosen ? __parseWifiAnswer(findCompleteLine(answer, WIFI_ANSWER_PREFIX)) : 0
             attemptsLeft += -1
             shouldAskAgain = timestampInSeconds == 0 && attemptsLeft > 0
         }
         return timestampInSeconds
+    }
+
+    /**
+     * Time zone 0: the answer is in UTC. It is sent every time because the extension of
+     * ELECFREAKS sets the time zone of China whenever it starts the wifi module.
+     * Returns false if the module has not accepted it, for example because it is busy.
+     */
+    function chooseTimeServiceOfTheWifi(): boolean {
+        const answer = sendCommandToSharedSerialPort(`AT+CIPSNTPCFG=1,0,"${TIME_SERVER}","time.google.com"`)
+        return findCompleteLine(answer, "OK").length > 0
     }
 
     /**
@@ -279,6 +331,13 @@ namespace internetTime {
             return numberOrZero(line.substr(USB_MESSAGE_PREFIX.length))
         }
         return 0
+    }
+
+    /** The module repeats what it receives: only OK, ERROR or "busy" show that it understands. */
+    export function __isWifiModuleAnswer(answer: string): boolean {
+        return findCompleteLine(answer, "OK").length > 0
+            || findCompleteLine(answer, ERROR_ANSWER).length > 0
+            || findCompleteLine(answer, WIFI_BUSY_ANSWER).length > 0
     }
 
     /** "+CIPSNTPTIME:Thu Dec 24 08:42:00 2026" -> 1798101720; 0 if there is no valid time. */
@@ -418,11 +477,11 @@ namespace internetTime {
         }
     }
 
-    /** After the ✖, the number says what to check: 0 is that the modem has not answered. */
-    function showModemTimeCodeIfNeeded(): void {
-        const shouldShowCode = !isClockSet()
-        if (shouldShowCode) {
-            basic.showString("" + lastModemTimeCode)
+    /** After the ✖, the number says what to check. The README explains the numbers. */
+    function showProblemNumberIfNeeded(problemNumber: number): void {
+        const shouldShowNumber = !isClockSet()
+        if (shouldShowNumber) {
+            basic.showString("" + problemNumber)
             basic.pause(DURATION_OF_THE_ICON_IN_MILLISECONDS)
             basic.clearScreen()
         }
