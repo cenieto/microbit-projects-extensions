@@ -1,5 +1,5 @@
 /**
- * Sends measurements to ThingSpeak through the mobile network, with a SIM7000 modem.
+ * Sends measurements to ThingSpeak through the mobile network, with an A7670 modem.
  *
  * The micro:bit talks to the modem by the serial port, with AT commands. The modem opens the
  * connection to the internet and makes the HTTP request. No other extension is needed.
@@ -13,37 +13,48 @@ namespace modem {
     const OK_ANSWER = "OK"
     const ERROR_ANSWER = "ERROR"
     const SIGNAL_ANSWER_PREFIX = "+CSQ:"
-    const CONNECTION_ANSWER_PREFIX = "+SAPBR:"
+    const ACCESS_POINT_ANSWER_PREFIX = "+CGDCONT: 1,"
+    const REGISTRATION_IN_4G_ANSWER_PREFIX = "+CEREG:"
+    const REGISTRATION_IN_2G_ANSWER_PREFIX = "+CGREG:"
+    const ACTIVE_CONNECTION_ANSWER = "+CGACT: 1,1"
     const REQUEST_ANSWER_PREFIX = "+HTTPACTION:"
     const RESPONSE_BODY_PREFIX = "+HTTPREAD:"
+    // After the body, the modem says that there is nothing else to read.
+    const END_OF_THE_RESPONSE = "+HTTPREAD: 0"
 
     // The modem uses 99 to say that it does not know the signal.
     const UNKNOWN_SIGNAL = 99
     const SIGNAL_IN_THE_SIMULATOR = 20
-    const CONNECTION_IS_OPEN = 1
+    const REGISTERED_AT_HOME = 1
+    const REGISTERED_IN_ROAMING = 5
     const REQUEST_SUCCEEDED = 200
+    // From 700 on, the number is not from the server: the modem has not been able to reach it.
+    const FIRST_ERROR_OF_THE_MODEM = 700
 
     const PAUSE_BETWEEN_READINGS_IN_MILLISECONDS = 5
     const PAUSE_BETWEEN_TURNS_IN_MILLISECONDS = 50
     const PAUSE_BETWEEN_ATTEMPTS_IN_MILLISECONDS = 3000
     const DURATION_OF_THE_ICON_IN_MILLISECONDS = 1000
     const SHORT_WAIT_IN_MILLISECONDS = 2000
-    const WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS = 85000
+    const PAUSE_BETWEEN_NETWORK_CHECKS_IN_MILLISECONDS = 1000
+    const LONGEST_NETWORK_SEARCH_IN_MILLISECONDS = 30000
+    const WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS = 30000
     const WAIT_FOR_THE_REQUEST_IN_MILLISECONDS = 125000
     const LONGEST_START_IN_MILLISECONDS = 120000
     // At 115200 baud, 5 ms are about 58 bytes: they fit, also with the echo of a long command.
     const SERIAL_BUFFER_SIZE_IN_BYTES = 250
 
     let accessPointNameOfTheSim = ""
+    let isAccessPointReady = false
     let isInternetOpen = false
     let isLastUploadCorrect = false
     let isSomeoneUsingTheModem = false
 
     /**
-     * On the micro:bit this is the C++ function of modem-sim7000.cpp, which gives true.
+     * On the micro:bit this is the C++ function of modem-a7670.cpp, which gives true.
      * The simulator has no C++ and runs this body.
      */
-    //% shim=modemSim7000::isRealMicrobit
+    //% shim=modemA7670::isRealMicrobit
     function isRealMicrobit(): boolean {
         return false
     }
@@ -55,7 +66,7 @@ namespace modem {
      * @param modemRxPin el pin de la micro:bit que va al RX del módem
      * @param modemTxPin el pin de la micro:bit que va al TX del módem
      */
-    //% blockId=modem_sim7000_start
+    //% blockId=modem_a7670_start
     //% block="conectar el módem|APN %accessPointName|RX del módem en %modemRxPin|TX del módem en %modemTxPin"
     //% accessPointName.defl="APN_DE_LA_SIM"
     //% modemRxPin.defl=SerialPin.P15
@@ -63,6 +74,7 @@ namespace modem {
     //% weight=100
     export function connect(accessPointName: string, modemRxPin: SerialPin, modemTxPin: SerialPin): void {
         accessPointNameOfTheSim = accessPointName
+        isAccessPointReady = false
         const isRealBoard = isRealMicrobit()
         if (isRealBoard) {
             waitForMyTurn()
@@ -79,7 +91,7 @@ namespace modem {
     /**
      * Dice si el módem está conectado a internet.
      */
-    //% blockId=modem_sim7000_is_connected
+    //% blockId=modem_a7670_is_connected
     //% block="el módem está conectado"
     //% weight=95
     export function isConnected(): boolean {
@@ -96,7 +108,7 @@ namespace modem {
     /**
      * La señal de la red de móviles, de 0 (nada) a 31 (muy buena). 99 si el módem no la sabe.
      */
-    //% blockId=modem_sim7000_signal
+    //% blockId=modem_a7670_signal
     //% block="señal del módem"
     //% weight=90
     export function getSignal(): number {
@@ -116,7 +128,7 @@ namespace modem {
      * Puede tardar varios segundos. No mandes medidas con menos de 15 segundos entre una y otra.
      * @param writeKey la clave de escritura del canal (Write API Key)
      */
-    //% blockId=modem_sim7000_send_to_thingspeak
+    //% blockId=modem_a7670_send_to_thingspeak
     //% block="enviar a ThingSpeak|clave de escritura %writeKey|campo 1 %field1|campo 2 %field2|campo 3 %field3|campo 4 %field4|campo 5 %field5"
     //% writeKey.defl="TU_CLAVE_DE_ESCRITURA"
     //% weight=85
@@ -136,7 +148,7 @@ namespace modem {
     /**
      * Dice si ThingSpeak ha guardado las últimas medidas que mandaste.
      */
-    //% blockId=modem_sim7000_is_last_upload_correct
+    //% blockId=modem_a7670_is_last_upload_correct
     //% block="el último envío ha llegado"
     //% weight=80
     export function hasLastUploadArrived(): boolean {
@@ -161,25 +173,74 @@ namespace modem {
     /** Opens the connection if it is not open yet. Returns whether it is open at the end. */
     function openInternet(): boolean {
         const isModemAnswering = prepareSerialPort()
-        isInternetOpen = isModemAnswering && askIfInternetIsOpen()
+        if (isModemAnswering) {
+            prepareAccessPoint()
+            waitUntilRegistered()
+            isInternetOpen = askIfInternetIsOpen()
+        } else {
+            isInternetOpen = false
+        }
         const shouldOpen = isModemAnswering && !isInternetOpen
         if (shouldOpen) {
-            sendAtCommand(`AT+SAPBR=3,1,"CONTYPE","GPRS"`, OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
-            sendAtCommand(`AT+SAPBR=3,1,"APN","${accessPointNameOfTheSim}"`, OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
-            sendAtCommand("AT+SAPBR=1,1", OK_ANSWER, WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS)
+            sendAtCommand("AT+CGACT=1,1", OK_ANSWER, WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS)
             isInternetOpen = askIfInternetIsOpen()
         }
         return isInternetOpen
     }
 
-    function closeInternet(): void {
-        sendAtCommand("AT+SAPBR=0,1", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
+    /**
+     * The modem remembers the APN when it is switched off, and uses it when it enters the network.
+     * That is why a new APN needs a restart of the radio. It is checked once for each "connect".
+     */
+    function prepareAccessPoint(): void {
+        const shouldCheck = !isAccessPointReady
+        if (shouldCheck) {
+            const answer = sendAtCommand("AT+CGDCONT?", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
+            isAccessPointReady = __hasAccessPoint(answer, accessPointNameOfTheSim)
+            const shouldChange = !isAccessPointReady
+            if (shouldChange) {
+                const changeAnswer = sendAtCommand(`AT+CGDCONT=1,"IP","${accessPointNameOfTheSim}"`, OK_ANSWER, WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS)
+                isAccessPointReady = hasCompleteLineStartingWith(changeAnswer, OK_ANSWER)
+                restartRadio()
+            }
+        }
+    }
+
+    /** Leaves the network and enters it again, like the airplane mode of a phone. */
+    function restartRadio(): void {
+        sendAtCommand("AT+CFUN=0", OK_ANSWER, WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS)
+        sendAtCommand("AT+CFUN=1", OK_ANSWER, WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS)
         isInternetOpen = false
     }
 
+    function waitUntilRegistered(): void {
+        const startInMilliseconds = input.runningTime()
+        let shouldKeepWaiting = !askIfRegistered()
+        while (shouldKeepWaiting) {
+            basic.pause(PAUSE_BETWEEN_NETWORK_CHECKS_IN_MILLISECONDS)
+            const isTooLate = input.runningTime() - startInMilliseconds > LONGEST_NETWORK_SEARCH_IN_MILLISECONDS
+            shouldKeepWaiting = !askIfRegistered() && !isTooLate
+        }
+    }
+
+    /** The modem uses 4G and, where there is none, 2G. Each one has its own question. */
+    function askIfRegistered(): boolean {
+        const answerIn4G = sendAtCommand("AT+CEREG?", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
+        const isIn4G = __parseIsRegistered(answerIn4G, REGISTRATION_IN_4G_ANSWER_PREFIX)
+        if (isIn4G) {
+            return true
+        }
+        const answerIn2G = sendAtCommand("AT+CGREG?", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
+        return __parseIsRegistered(answerIn2G, REGISTRATION_IN_2G_ANSWER_PREFIX)
+    }
+
     function askIfInternetIsOpen(): boolean {
-        const answer = sendAtCommand("AT+SAPBR=2,1", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
-        return __parseIsConnectionOpen(answer)
+        const isRegistered = askIfRegistered()
+        if (isRegistered) {
+            const answer = sendAtCommand("AT+CGACT?", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
+            return hasCompleteLineStartingWith(answer, ACTIVE_CONNECTION_ANSWER)
+        }
+        return false
     }
 
     // ---------------------------------------------------------------- the request to ThingSpeak
@@ -187,27 +248,28 @@ namespace modem {
     function uploadMeasurements(writeKey: string, measurements: string): boolean {
         // If a previous upload was cut, its service is still open. If not, the answer is an ERROR that does not matter.
         sendAtCommand("AT+HTTPTERM", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
-        sendAtCommand("AT+HTTPINIT", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
-        sendAtCommand(`AT+HTTPPARA="CID",1`, OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
+        sendAtCommand("AT+HTTPINIT", OK_ANSWER, WAIT_FOR_THE_CONNECTION_IN_MILLISECONDS)
         // Without this header, ThingSpeak can reject the request with the error 406.
         sendAtCommand(`AT+HTTPPARA="CONTENT","application/x-www-form-urlencoded"`, OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
         sendAtCommand(`AT+HTTPPARA="URL","${THINGSPEAK_UPDATE_ADDRESS}?api_key=${writeKey}&${measurements}"`, OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
-        const isUploadCorrect = makeRequestAndCheckIt()
+        const requestAnswer = sendAtCommand("AT+HTTPACTION=0", REQUEST_ANSWER_PREFIX, WAIT_FOR_THE_REQUEST_IN_MILLISECONDS)
+        const isUploadCorrect = checkResponse(requestAnswer)
         sendAtCommand("AT+HTTPTERM", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
-        const shouldStartAgain = !isUploadCorrect
-        if (shouldStartAgain) {
-            // The next upload opens a new connection, in case this one no longer works.
-            closeInternet()
+        const httpStatus = __parseHttpStatus(requestAnswer)
+        const isServerUnreachable = httpStatus == 0 || httpStatus >= FIRST_ERROR_OF_THE_MODEM
+        if (isServerUnreachable) {
+            // The next upload enters the network again, in case this connection no longer works.
+            restartRadio()
         }
         return isUploadCorrect
     }
 
-    function makeRequestAndCheckIt(): boolean {
-        const requestAnswer = sendAtCommand("AT+HTTPACTION=0", REQUEST_ANSWER_PREFIX, WAIT_FOR_THE_REQUEST_IN_MILLISECONDS)
-        const hasServerAccepted = __parseHttpStatus(requestAnswer) == REQUEST_SUCCEEDED
+    function checkResponse(requestAnswer: string): boolean {
+        const bodyLength = __parseBodyLength(requestAnswer)
+        const hasServerAccepted = __parseHttpStatus(requestAnswer) == REQUEST_SUCCEEDED && bodyLength > 0
         if (hasServerAccepted) {
             // ThingSpeak answers with the number of the entry, or 0 if it has not saved it.
-            const responseAnswer = sendAtCommand("AT+HTTPREAD", OK_ANSWER, SHORT_WAIT_IN_MILLISECONDS)
+            const responseAnswer = sendAtCommand(`AT+HTTPREAD=0,${bodyLength}`, END_OF_THE_RESPONSE, SHORT_WAIT_IN_MILLISECONDS)
             return __parseEntryNumber(responseAnswer) > 0
         }
         return false
@@ -287,9 +349,21 @@ namespace modem {
         return findNumberAfter(answer, SIGNAL_ANSWER_PREFIX, 0, UNKNOWN_SIGNAL)
     }
 
-    /** '+SAPBR: 1,1,"10.0.0.1"' -> true: the second number says if the connection is open. */
-    export function __parseIsConnectionOpen(answer: string): boolean {
-        return findNumberAfter(answer, CONNECTION_ANSWER_PREFIX, 1, 0) == CONNECTION_IS_OPEN
+    /** '+CGDCONT: 1,"IP","my.apn",...' -> true if it is the wanted APN; capital letters do not matter. */
+    export function __hasAccessPoint(answer: string, accessPointName: string): boolean {
+        const linePosition = answer.indexOf(ACCESS_POINT_ANSWER_PREFIX)
+        const hasLine = linePosition >= 0
+        if (hasLine) {
+            const line = answer.substr(linePosition).split("\n")[0]
+            return line.toLowerCase().indexOf(`,"${accessPointName.toLowerCase()}"`) >= 0
+        }
+        return false
+    }
+
+    /** "+CEREG: 0,1" -> true: the second number is 1 (network of the SIM) or 5 (another one, roaming). */
+    export function __parseIsRegistered(answer: string, prefix: string): boolean {
+        const registration = findNumberAfter(answer, prefix, 1, 0)
+        return registration == REGISTERED_AT_HOME || registration == REGISTERED_IN_ROAMING
     }
 
     /** "+HTTPACTION: 0,200,2" -> 200; 0 if there is no answer. */
@@ -297,7 +371,12 @@ namespace modem {
         return findNumberAfter(answer, REQUEST_ANSWER_PREFIX, 1, 0)
     }
 
-    /** "+HTTPREAD: 2\r\n57\r\nOK" -> 57: the number is in the line after the prefix. */
+    /** "+HTTPACTION: 0,200,2" -> 2, the length of what the server answers; 0 if there is no answer. */
+    export function __parseBodyLength(answer: string): number {
+        return findNumberAfter(answer, REQUEST_ANSWER_PREFIX, 2, 0)
+    }
+
+    /** "OK\r\n\r\n+HTTPREAD: 2\r\n57\r\n+HTTPREAD: 0" -> 57: the number is in the line after the prefix. */
     export function __parseEntryNumber(answer: string): number {
         const lines = answer.split("\n")
         for (let lineIndex = 0; lineIndex < lines.length - 1; lineIndex++) {

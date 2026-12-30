@@ -7,11 +7,11 @@ La hora real en UTC, en segundos desde el 1 de enero de 1970 (timestamp Unix). S
 | En el **simulador** de MakeCode | Al reloj del ordenador | Ninguno |
 | Conectada por **cable USB** | Al ordenador, con el programa `estacion-thingspeak` | **poner en hora por el cable USB** |
 | Conectada al **wifi** (ESP8266, como la IoT:bit) | A un servicio de hora de internet (NTP), con comandos AT | **poner en hora por wifi** |
-| Conectada al **módem** (SIM7000) | A un servicio de hora de internet (NTP), con comandos AT | **poner en hora por el módem** |
+| Conectada al **módem** (A7670) | A un servicio de hora de internet (NTP), con comandos AT | **poner en hora por el módem** |
 
 Después, **hora real** da la hora y **está en hora** dice si ya la sabe. La micro:bit la olvida al apagarse.
 
-Por wifi, antes hay que conectarse con la extensión `ESP8266_IoT` de ELECFREAKS. Por cable USB y por el módem no hace falta ninguna otra.
+Por wifi, antes hay que conectarse con la extensión `ESP8266_IoT` de ELECFREAKS, y por el módem, con [`modem-a7670`](../modem-a7670/README.md). Por cable USB no hace falta ninguna otra.
 
 ## Cómo se añade
 
@@ -52,11 +52,11 @@ La micro:bit dibuja un reloj mientras espera y un ✔ cuando le llega. Lo intent
 
 ## Por el módem
 
-Hace falta el APN de la tarjeta SIM. Puede tardar un par de minutos si hay poca señal.
+La extensión [`modem-a7670`](../modem-a7670/README.md) conecta el módem. Después, **poner en hora por el módem** pregunta la hora:
 
 ```typescript
-serial.redirect(SerialPin.P15, SerialPin.P14, BaudRate.BaudRate115200)
-internetTime.setClockFromModem("APN_DE_LA_SIM")
+modem.connect("APN_DE_LA_SIM", SerialPin.P15, SerialPin.P14)
+internetTime.setClockFromModem()
 ```
 
 Por wifi y por el módem, si no consigue la hora enseña una ✖ y sigue con la que tenía. Llama al bloque antes de cada envío: así vuelve a intentarlo y corrige lo que se haya adelantado o atrasado.
