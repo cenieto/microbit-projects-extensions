@@ -1,6 +1,6 @@
 {
     "name": "hora-internet",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "La hora real en UTC: la del ordenador en el simulador, y por cable USB, wifi o módem en la micro:bit.",
     "dependencies": {
         "core": "*"

@@ -6,10 +6,10 @@
  * - USB cable: the program estacion-thingspeak, which writes lines like "hora:1798101720".
  * - Wifi: an internet time service (NTP), with the AT commands of the ESP8266. Another
  *   extension connects the wifi before, for example ESP8266_IoT of ELECFREAKS.
- * - Modem: an internet time service (NTP), with the AT commands of the SIM7000.
+ * - Modem: an internet time service (NTP), with the AT commands of the A7670.
+ *   Another extension connects the modem before, for example modem-a7670.
  *
  * The micro:bit keeps counting from the last answer, and forgets it when it is switched off.
- * With the modem no other extension is needed.
  */
 //% color=#2E7DB2 icon="\uf017" block="Hora de internet"
 namespace internetTime {
@@ -17,12 +17,18 @@ namespace internetTime {
     const USB_MESSAGE_PREFIX = "hora:"
     const WIFI_ANSWER_PREFIX = "+CIPSNTPTIME:"
     const MODEM_ANSWER_PREFIX = "+CNTP:"
+    const MODEM_CLOCK_PREFIX = "+CCLK:"
     const ERROR_ANSWER = "ERROR"
     const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     // Before it gets the time, the wifi module answers with a date of 1970.
     const FIRST_YEAR_THAT_CAN_BE_RIGHT = 2025
+    // The modem writes the year with two numbers. Before it gets the time, it is "70", from 1970.
+    const FIRST_YEAR_THAT_CANNOT_BE_RIGHT = 2070
+    const SECONDS_PER_QUARTER_OF_AN_HOUR = 900
     const SECONDS_PER_DAY = 86400
+    // "08:42:00"
+    const LENGTH_OF_THE_TIME = 8
 
     const WIFI_ATTEMPTS = 10
     const PAUSE_BETWEEN_WIFI_ATTEMPTS_IN_MILLISECONDS = 1000
@@ -31,7 +37,7 @@ namespace internetTime {
     const WAIT_BETWEEN_READINGS_IN_MICROSECONDS = 1000
     const PAUSE_BETWEEN_CHECKS_IN_MILLISECONDS = 20
     const SHORT_WAIT_IN_MILLISECONDS = 2000
-    const WAIT_FOR_THE_MODEM_NETWORK_IN_MILLISECONDS = 85000
+    const WAIT_FOR_THE_MODEM_CONNECTION_IN_MILLISECONDS = 30000
     const WAIT_FOR_THE_MODEM_TIME_IN_MILLISECONDS = 65000
     const DURATION_OF_THE_ICON_IN_MILLISECONDS = 1000
     // An answer of the modem does not fit in the 20 bytes that the micro:bit has by default.
@@ -108,21 +114,18 @@ namespace internetTime {
     }
 
     /**
-     * Pone en hora la micro:bit con un servicio de internet, por el módem SIM7000.
-     * Antes hay que encender el módem y redirigir el puerto serie a sus pines.
-     * Si no lo consigue, enseña una ✖ y sigue con la hora que tenía.
-     * @param accessPointName el APN de la tarjeta SIM
+     * Pone en hora la micro:bit con un servicio de internet, por el módem A7670.
+     * Antes hay que conectar el módem. Si no lo consigue, enseña una ✖ y sigue con la hora que tenía.
      */
     //% blockId=internet_time_set_clock_from_modem
-    //% block="poner en hora por el módem|APN %accessPointName"
-    //% accessPointName.defl="APN_DE_LA_SIM"
+    //% block="poner en hora por el módem"
     //% weight=80
-    export function setClockFromModem(accessPointName: string): void {
+    export function setClockFromModem(): void {
         const isSimulator = isRunningInSimulator()
         if (!isSimulator) {
             const wasClockSet = isClockSet()
             showWaitingClockIfNeeded()
-            const timestampInSeconds = askModemForTheTime(accessPointName)
+            const timestampInSeconds = askModemForTheTime()
             finishSettingClock(timestampInSeconds, wasClockSet)
         }
     }
@@ -177,15 +180,22 @@ namespace internetTime {
         return receivedText
     }
 
-    function askModemForTheTime(accessPointName: string): number {
+    /** The modem puts its own clock right with the time service, and then the clock is read. */
+    function askModemForTheTime(): number {
         serial.setRxBufferSize(SERIAL_BUFFER_SIZE_IN_BYTES)
-        sendAtCommand(`AT+SAPBR=3,1,"APN","${accessPointName}"`, "OK", SHORT_WAIT_IN_MILLISECONDS)
-        // If the connection is already open, the modem answers ERROR, and it can be used.
-        sendAtCommand("AT+SAPBR=1,1", "OK", WAIT_FOR_THE_MODEM_NETWORK_IN_MILLISECONDS)
-        // Time zone 0: the answer is in UTC. Connection 1, and the time goes in the answer.
-        sendAtCommand(`AT+CNTP="${TIME_SERVER}",0,1,1`, "OK", SHORT_WAIT_IN_MILLISECONDS)
+        // If there was no network when the modem was connected, the connection is opened now.
+        // If it is already open, this changes nothing.
+        sendAtCommand("AT+CGACT=1,1", "OK", WAIT_FOR_THE_MODEM_CONNECTION_IN_MILLISECONDS)
+        // The mobile network must not change the clock of the modem in the meantime.
+        sendAtCommand("AT+CTZU=0", "OK", SHORT_WAIT_IN_MILLISECONDS)
+        // Time zone 0: the clock of the modem is in UTC.
+        sendAtCommand(`AT+CNTP="${TIME_SERVER}",0`, "OK", SHORT_WAIT_IN_MILLISECONDS)
         const answer = sendAtCommand("AT+CNTP", MODEM_ANSWER_PREFIX, WAIT_FOR_THE_MODEM_TIME_IN_MILLISECONDS)
-        return __parseModemAnswer(answer)
+        const isModemClockRight = __parseIsModemClockRight(answer)
+        if (isModemClockRight) {
+            return __parseModemClock(sendAtCommand("AT+CCLK?", MODEM_CLOCK_PREFIX, SHORT_WAIT_IN_MILLISECONDS))
+        }
+        return 0
     }
 
     /**
@@ -250,19 +260,40 @@ namespace internetTime {
         return 0
     }
 
-    /** '+CNTP: 1,"2026/12/24,08:42:00"' -> 1798101720; 0 if there is no valid time. */
-    export function __parseModemAnswer(answer: string): number {
-        const quotedPieces = findTextAfter(answer, MODEM_ANSWER_PREFIX).split("\"")
+    /** "+CNTP: 0" -> true; any other number is an error. */
+    export function __parseIsModemClockRight(answer: string): boolean {
+        return parseInt(findTextAfter(answer, MODEM_ANSWER_PREFIX)) == 0
+    }
+
+    /**
+     * '+CCLK: "26/12/24,08:42:00+00"' -> 1798101720; 0 if there is no valid time.
+     * The end is the time zone, in quarters of an hour: "09:42:00+04" is the same moment.
+     */
+    export function __parseModemClock(answer: string): number {
+        const quotedPieces = findTextAfter(answer, MODEM_CLOCK_PREFIX).split("\"")
         const hasTime = quotedPieces.length >= 3
         if (hasTime) {
             const dateAndTime = quotedPieces[1].split(",")
             const dateNumbers = dateAndTime[0].split("/")
             const hasDateAndTime = dateAndTime.length == 2 && dateNumbers.length == 3
             if (hasDateAndTime) {
-                return buildTimestampOrZero(numberOrZero(dateNumbers[0]), numberOrZero(dateNumbers[1]), numberOrZero(dateNumbers[2]), dateAndTime[1])
+                const timeText = dateAndTime[1].substr(0, LENGTH_OF_THE_TIME)
+                const localTimestampInSeconds = buildTimestampOrZero(2000 + numberOrZero(dateNumbers[0]), numberOrZero(dateNumbers[1]), numberOrZero(dateNumbers[2]), timeText)
+                const hasValidTimestamp = localTimestampInSeconds > 0
+                if (hasValidTimestamp) {
+                    return localTimestampInSeconds - parseTimeZoneInSeconds(dateAndTime[1].substr(LENGTH_OF_THE_TIME))
+                }
             }
         }
         return 0
+    }
+
+    /** "+04" -> 3600; "-04" -> -3600. */
+    function parseTimeZoneInSeconds(timeZoneText: string): number {
+        const isBehindUtc = timeZoneText.charAt(0) == "-"
+        const quartersOfAnHour = numberOrZero(timeZoneText.substr(1))
+        const differenceInSeconds = quartersOfAnHour * SECONDS_PER_QUARTER_OF_AN_HOUR
+        return isBehindUtc ? -differenceInSeconds : differenceInSeconds
     }
 
     function findTextAfter(answer: string, prefix: string): string {
@@ -282,7 +313,7 @@ namespace internetTime {
 
     function buildTimestampOrZero(year: number, month: number, day: number, timeText: string): number {
         const timeNumbers = timeText.split(":")
-        const isValid = year >= FIRST_YEAR_THAT_CAN_BE_RIGHT && month >= 1 && month <= 12
+        const isValid = year >= FIRST_YEAR_THAT_CAN_BE_RIGHT && year < FIRST_YEAR_THAT_CANNOT_BE_RIGHT && month >= 1 && month <= 12
             && day >= 1 && day <= 31 && timeNumbers.length == 3
         if (isValid) {
             return countDaysSince1970(year, month, day) * SECONDS_PER_DAY

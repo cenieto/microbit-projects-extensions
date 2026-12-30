@@ -1,5 +1,5 @@
 // Auto-generated. Do not edit.
-declare namespace modemSim7000 {
+declare namespace modemA7670 {
 }
 
 // Auto-generated. Do not edit. Really.

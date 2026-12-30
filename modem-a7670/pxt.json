@@ -1,16 +1,16 @@
 {
-    "name": "modem-sim7000",
-    "version": "0.3.0",
-    "description": "Manda medidas a ThingSpeak por la red de móviles, con un módem SIM7000.",
+    "name": "modem-a7670",
+    "version": "0.4.0",
+    "description": "Manda medidas a ThingSpeak por la red de móviles, con un módem A7670.",
     "dependencies": {
         "core": "*"
     },
     "files": [
         "README.md",
-        "modem-sim7000.cpp",
+        "modem-a7670.cpp",
         "enums.d.ts",
         "shims.d.ts",
-        "modem-sim7000.ts"
+        "modem-a7670.ts"
     ],
     "testFiles": [
         "test.ts"
